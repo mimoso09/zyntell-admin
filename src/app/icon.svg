@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Zyntell">
+  <circle cx="32" cy="32" r="32" fill="#123b6b"/>
+  <circle cx="32" cy="32" r="29" fill="none" stroke="#e4b62c" stroke-width="4"/>
+  <path d="M37 11 L18 37 h11 L26 53 l19-27 h-11.5 z" fill="#f2ece0"/>
+</svg>
