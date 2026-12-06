@@ -123,7 +123,7 @@ function Report({ d }: { d: ReportData }) {
   const period = cap(fmtPeriod(d.period));
   const rows: [string, number][] = [
     ["Mensajes recibidos", u.messagesIn],
-    ["Mensajes enviados por el asistente", u.messagesOut],
+    ["Mensajes enviados", u.messagesOut],
     ["Citas agendadas", u.appointmentsCreated],
     ["Citas reagendadas", u.appointmentsRescheduled],
     ["Citas canceladas", u.appointmentsCancelled],
@@ -176,7 +176,7 @@ function Report({ d }: { d: ReportData }) {
           <View style={s.kpi}>
             <Text style={s.kpiLabel}>Pases a tu equipo</Text>
             <Text style={s.kpiValue}>{n(u.handoffs)}</Text>
-            <Text style={s.kpiHint}>casos que pidieron persona</Text>
+            <Text style={s.kpiHint}>atendidas por tu equipo</Text>
           </View>
         </View>
 
