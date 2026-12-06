@@ -56,7 +56,9 @@ En EasyPanel:
 
    > Este paso es obligatorio: sin el volumen, la base se borra en cada despliegue.
 
-6. **Domains:** `admin.zyntell.com.mx`, puerto **3000**, con HTTPS.
+6. **Domains:** `admin.zyntell.com.mx`, con HTTPS y el puerto **80**.
+
+   > EasyPanel le pone al contenedor la variable `PORT=80`, y el panel escucha ahí. Si pones 3000, el navegador muestra «Service is not reachable». Mira en los logs la línea `Local: http://localhost:…` y usa ese puerto.
 
 ### 3. Variables de entorno
 
