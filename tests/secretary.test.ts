@@ -229,7 +229,7 @@ test("sin llave o con la IA fallando avisa y los comandos siguen", async () => {
   assert.match(off.sent[1].text, /^Vencido/);
   const bad = telegram({ ask: async () => { throw new Error("detalle con datos"); } });
   await bad.dm("¿quién debe?");
-  assert.match(bad.sent[0].text, /no pudo contestar.*\nEstos sí funcionan/);
+  assert.match(bad.sent[0].text, /se me trabó.*\nEstos sí funcionan/i);
   assert.ok(!bad.logs.join().includes("detalle"));
 });
 
