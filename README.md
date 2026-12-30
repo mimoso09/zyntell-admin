@@ -97,13 +97,19 @@ Para invitar a Cristo:
 
 1. En Telegram, habla con **@BotFather**, manda `/newbot` y ponle un nombre, por ejemplo «Zyntell Avisos». BotFather te da el **token**; pégalo en `TELEGRAM_BOT_TOKEN`.
 2. Para recibir los avisos entre los dos, crea un grupo con Cristo y agrega al bot.
-3. Manda cualquier mensaje en el grupo.
-4. En tu navegador, abre `https://api.telegram.org/bot<TOKEN>/getUpdates` y copia el `chat.id`. En grupos es un número negativo. Pégalo en `TELEGRAM_CHAT_ID`.
+3. En el grupo, manda `/start@nombre_de_tu_bot`. Los bots no ven los mensajes comunes de un grupo, solo los comandos. El bot no contesta: nada más manda avisos.
+4. En tu navegador, abre `https://api.telegram.org/bot<TOKEN>/getUpdates` y copia el `chat.id`. En grupos es un número negativo. Telegram solo guarda los mensajes 24 horas; si no sale el grupo, repite el paso 3. Pégalo en `TELEGRAM_CHAT_ID`.
 5. Redespliega. Luego, en **Avisos → Probar Telegram**, verifica que llegue el mensaje.
+
+Si los avisos dejan de llegar después de cambiar los permisos del grupo, Telegram pudo cambiarle el número: repite los pasos 3 a 5.
 
 Cuándo se mandan los avisos:
 
-- Los urgentes, como un bot sin señal o un cobro que pasó la tolerancia, salen a cualquier hora.
+- Los urgentes salen a cualquier hora:
+  - un bot sin señal;
+  - un bot encendido que no puede contestar: falla la IA, Meta rechaza sus mensajes o lleva 5 minutos en pausa;
+  - un cobro que pasó la tolerancia.
+- El aviso verde de que un bot ya se recuperó también sale a cualquier hora.
 - Los demás salen de 8:00 a. m. a 9:00 p. m.
 
 ### 6. Cloudflare R2
@@ -172,6 +178,17 @@ Reglas del envío:
 - `period` solo puede ser el mes en curso o el anterior.
 - Una conversación es el mismo contacto dentro de 24 horas.
 - Validación estricta: cualquier campo desconocido se rechaza, y los eventos solo aceptan códigos `MAYUSCULAS_CON_GUION_BAJO`. **Nunca se mandan datos de pacientes.**
+
+Con estos códigos el bot avisa que sigue encendido, pero no puede contestar. El panel abre un aviso con el primero y lo cierra con el `_OK`:
+
+| Código | Qué pasa |
+| --- | --- |
+| `IA_FALLA`, `IA_FALLA_SALDO`, `IA_FALLA_LLAVE`, `IA_FALLA_LIMITE`, `IA_FALLA_SERVICIO` | La IA falló dos veces seguidas |
+| `IA_OK` | La IA volvió a contestar |
+| `ENVIO_FALLA`, `ENVIO_FALLA_PAGO`, `ENVIO_FALLA_TOKEN`, `ENVIO_FALLA_NUMERO` | Meta rechazó dos mensajes seguidos |
+| `ENVIO_OK` | Los mensajes volvieron a salir |
+
+`"status": "degradado"` durante 5 minutos seguidos también abre un aviso, salvo que el cliente esté suspendido o dado de baja.
 
 | Respuesta | Significado |
 | --- | --- |

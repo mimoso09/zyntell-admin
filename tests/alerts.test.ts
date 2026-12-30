@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { ACTOR, freshDb, makeClient, setMxNow } from "./helpers";
 import { flushTelegram, isDaytimeMx, listOpenAlerts, syncAlerts, telegramText, unseenCount, markAllSeen, type TelegramSend } from "../src/lib/alerts";
 import { ensureMonthlyCharges, listCharges, recordPayment } from "../src/lib/billing";
-import { applyIngest, createBot, markSilentBots, parseIngest } from "../src/lib/bots";
+import { applyIngest, createBot, listBotEvents, markSilentBots, parseIngest, revokeBot } from "../src/lib/bots";
 import { createProspect } from "../src/lib/prospects";
 import { seedIfEmpty } from "../src/lib/seed";
 import { overview, profitByClient } from "../src/lib/finance";
@@ -67,6 +67,107 @@ test("avisos de bot: sin señal (urgente) y «volvió» solo si se avisó la ca�
   assert.deepEqual(kinds(db), []);
   assert.equal(await flushTelegram(db, cfg, fake), 1);
   assert.match(sent[1], /🟢 <b>Volvió la señal del bot de Clínica de prueba<\/b>/);
+});
+
+/** Bot conectado y con señal, un Telegram falso y atajos para reportar. */
+function botSetup() {
+  const db = freshDb();
+  setMxNow("2027-01-12 02:00"); // de madrugada: los urgentes salen igual
+  const clientId = makeClient(db, { serviceStart: "2027-01-12" }, "activo");
+  const b = createBot(db, ACTOR, clientId, "WhatsApp principal");
+  assert.ok(b.ok);
+  const sent: string[] = [];
+  const cfg = { token: "t", chatId: "c", publicUrl: "https://admin.zyntell.com.mx" };
+  return {
+    db, clientId, botId: b.id, sent,
+    /** Lo que pasa cada minuto: llega el reporte y corre el proceso de tareas. */
+    async report(at: string, body: object = { status: "ok" }) {
+      setMxNow(at);
+      const p = parseIngest(body);
+      assert.ok(p.ok);
+      applyIngest(db, b.id, p.value);
+      await this.tick();
+    },
+    async tick() {
+      markSilentBots(db, 10);
+      syncAlerts(db);
+      await flushTelegram(db, cfg, async (_c, text) => { sent.push(text); return { ok: true }; });
+    },
+  };
+}
+const fault = (code: string) => ({ status: "ok", events: [{ kind: code.endsWith("_OK") ? "aviso" : "error", code }] });
+
+test("la IA falla: un solo aviso urgente aunque cambie el motivo o el bot reinicie, y otro al recuperarse", async () => {
+  const s = botSetup();
+  await s.report("2027-01-12 02:00", fault("IA_OK"));
+  assert.equal(listBotEvents(s.db, s.botId).filter((e) => e.detail === "IA_OK").length, 0, "un OK sin falla no se guarda");
+  await s.report("2027-01-12 02:01", fault("IA_FALLA_SERVICIO"));
+  assert.deepEqual(kinds(s.db), ["bot_ia"]);
+  assert.equal(s.sent.length, 1);
+  assert.match(s.sent[0], /^🔴 <b>La IA del bot de Clínica de prueba está fallando<\/b>\nAnthropic no responde/);
+  assert.match(s.sent[0], /\/clientes\/\d+\?tab=bots/);
+  await s.report("2027-01-12 02:02", fault("IA_FALLA_SERVICIO"));
+  await s.report("2027-01-12 02:03", fault("IA_FALLA_SALDO"));
+  assert.equal(s.sent.length, 1, "no se repite");
+  assert.match(listOpenAlerts(s.db)[0].body!, /falta de saldo/, "el motivo sí se actualiza en el panel");
+  await s.report("2027-01-12 05:03", fault("IA_OK"));
+  assert.deepEqual(kinds(s.db), []);
+  assert.equal(s.sent.length, 2);
+  assert.match(s.sent[1], /^🟢 <b>La IA del bot de Clínica de prueba ya contesta<\/b>\nLa falla duró unos 3 h/, "también de madrugada");
+  await s.report("2027-01-12 05:04", fault("IA_FALLA"));
+  assert.equal(s.sent.length, 3, "una falla nueva sí avisa otra vez");
+});
+
+test("WhatsApp rechaza los envíos: aviso con la causa; un código desconocido usa el texto general", async () => {
+  const s = botSetup();
+  await s.report("2027-01-12 02:01", fault("ENVIO_FALLA_PAGO"));
+  assert.match(s.sent[0], /^🔴 <b>WhatsApp no deja enviar al bot de Clínica de prueba<\/b>\n.*problema de pago/);
+  await s.report("2027-01-12 02:02", fault("ENVIO_FALLA_ALGO_NUEVO"));
+  assert.match(listOpenAlerts(s.db)[0].body!, /^Varios mensajes seguidos no salieron/);
+  await s.report("2027-01-12 02:03", fault("IA_FALLA_LLAVE"));
+  assert.deepEqual(kinds(s.db), ["bot_envio", "bot_ia"], "son avisos separados");
+});
+
+test("bot pausado: avisa a los 5 min seguidos, no por un reinicio ni si el cliente está suspendido", async () => {
+  const s = botSetup();
+  const down = { status: "degradado" };
+  await s.report("2027-01-12 02:00", down);
+  await s.report("2027-01-12 02:03", down);
+  await s.report("2027-01-12 02:04");
+  await s.report("2027-01-12 02:05", down);
+  await s.report("2027-01-12 02:09", down);
+  assert.equal(s.sent.length, 0, "dos ratos cortos no suman");
+  await s.report("2027-01-12 02:10", down);
+  await s.report("2027-01-12 02:11", down);
+  assert.equal(s.sent.length, 1);
+  assert.match(s.sent[0], /^🔴 <b>El bot de Clínica de prueba está encendido, pero no atiende<\/b>/);
+  // Suspender al cliente cierra el aviso, sin decir que se recuperó.
+  s.db.prepare("UPDATE clients SET status = 'suspendido' WHERE id = ?").run(s.clientId);
+  await s.report("2027-01-12 10:00", down);
+  assert.deepEqual(kinds(s.db), []);
+  assert.equal(s.sent.length, 1);
+  s.db.prepare("UPDATE clients SET status = 'activo' WHERE id = ?").run(s.clientId);
+  assert.equal(listOpenAlerts(s.db).length, 0);
+});
+
+test("bot pausado que se arregla avisa en verde; si se apaga o se desconecta, no dice que se recuperó", async () => {
+  const s = botSetup();
+  await s.report("2027-01-12 10:00", { status: "degradado" });
+  await s.report("2027-01-12 10:05", { status: "degradado" });
+  await s.report("2027-01-12 10:20");
+  assert.equal(s.sent.length, 2);
+  assert.match(s.sent[1], /^🟢 <b>El bot de Clínica de prueba ya está atendiendo<\/b>\nLa falla duró unos 15 min/);
+
+  await s.report("2027-01-12 11:00", fault("IA_FALLA"));
+  assert.equal(s.sent.length, 3);
+  setMxNow("2027-01-12 11:11");
+  await s.tick();
+  assert.deepEqual(kinds(s.db), ["bot_ia", "bot_sin_senal"], "la falla sigue abierta aunque se apague");
+  assert.equal(s.sent.length, 4);
+  assert.ok(revokeBot(s.db, ACTOR, s.botId).ok);
+  await s.tick();
+  assert.deepEqual(kinds(s.db), []);
+  assert.equal(s.sent.length, 4, "desconectarlo del panel cierra los avisos sin decir que volvió");
 });
 
 test("Telegram: avisos no urgentes esperan al día; errores se reintentan 3 veces sin guardar la llave", async () => {

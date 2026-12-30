@@ -190,8 +190,9 @@ export function applyIngest(db: DB, botId: number, p: IngestPayload): { recovere
     db.prepare(
       `UPDATE bots SET last_seen_at = ?, last_status = ?,
         state_changed_at = CASE WHEN online_state <> 'en_linea' THEN ? ELSE state_changed_at END,
+        degraded_since = CASE WHEN ? = 'degradado' THEN COALESCE(degraded_since, ?) END,
         online_state = 'en_linea' WHERE id = ?`
-    ).run(now, p.version ? `${p.status} · v${p.version}` : p.status, now, botId);
+    ).run(now, p.version ? `${p.status} · v${p.version}` : p.status, now, p.status, now, botId);
     if (prev.online_state !== "en_linea") {
       db.prepare("INSERT INTO bot_events (bot_id, at, kind, detail) VALUES (?, ?, ?, ?)").run(botId, now, "en_linea", recovered ? "Volvió la señal" : "Primera señal");
     }
@@ -205,12 +206,91 @@ export function applyIngest(db: DB, botId: number, p: IngestPayload): { recovere
       ).run({ ...p.usage, bot_id: botId, now });
     }
     for (const e of p.events) {
+      if (isRepeatedFault(db, botId, e.code)) continue;
       db.prepare("INSERT INTO bot_events (bot_id, at, kind, detail) VALUES (?, ?, ?, ?)").run(botId, now, e.kind, e.code);
     }
     // Conserva solo los últimos 500 eventos por bot.
     db.prepare("DELETE FROM bot_events WHERE bot_id = ? AND id NOT IN (SELECT id FROM bot_events WHERE bot_id = ? ORDER BY id DESC LIMIT 500)").run(botId, botId);
     return { recovered };
   })();
+}
+
+// ── Fallas de un bot que sigue encendido ─────────────────────────────────────
+
+/**
+ * El bot reporta sus fallas con eventos: IA_FALLA… / IA_OK y ENVIO_FALLA… /
+ * ENVIO_OK. El último código de cada grupo dice cómo está ahora. Al arrancar
+ * repite su estado, porque no sabe qué guardó el panel.
+ */
+const FAULT_GROUPS = [
+  { kind: "bot_ia", prefix: "IA_" },
+  { kind: "bot_envio", prefix: "ENVIO_" },
+] as const;
+
+/** Minutos seguidos sin atender antes de avisar: un deploy o reconectar WhatsApp tardan menos. */
+export const PAUSED_MINUTES = 5;
+
+export type BotFaultKind = "bot_ia" | "bot_envio" | "bot_pausado";
+
+export interface BotFault {
+  kind: BotFaultKind;
+  /** Identifica esta falla: la misma mientras no se arregle. */
+  key: string;
+  /** Código que mandó el bot (vacío si está pausado). */
+  code: string;
+  clientId: number;
+  clientName: string;
+}
+
+function lastFaultCode(db: DB, botId: number, prefix: string): string | undefined {
+  return (db.prepare("SELECT detail FROM bot_events WHERE bot_id = ? AND kind IN ('error','aviso') AND detail GLOB ? ORDER BY id DESC LIMIT 1")
+    .get(botId, `${prefix}*`) as { detail: string } | undefined)?.detail;
+}
+
+/** true si el código no cambia nada: la misma falla otra vez, o un «OK» sin falla abierta. */
+function isRepeatedFault(db: DB, botId: number, code: string): boolean {
+  const g = FAULT_GROUPS.find((x) => code.startsWith(x.prefix));
+  return !!g && (lastFaultCode(db, botId, g.prefix) ?? `${g.prefix}OK`) === code;
+}
+
+/** Fallas abiertas de los bots conectados. */
+export function openBotFaults(db: DB): BotFault[] {
+  const bots = db.prepare(
+    `SELECT b.id, b.client_id, b.last_seen_at, b.degraded_since, c.name AS client_name, c.status AS client_status
+     FROM bots b JOIN clients c ON c.id = b.client_id WHERE b.revoked_at IS NULL`
+  ).all() as { id: number; client_id: number; last_seen_at: string | null; degraded_since: string | null; client_name: string; client_status: string }[];
+  const out: BotFault[] = [];
+  for (const b of bots) {
+    const base = { clientId: b.client_id, clientName: b.client_name };
+    for (const g of FAULT_GROUPS) {
+      const code = lastFaultCode(db, b.id, g.prefix);
+      if (!code || code === `${g.prefix}OK`) continue;
+      // La clave sale del primer evento de esta racha: si cambia el motivo, el aviso es el mismo.
+      const first = db.prepare(
+        `SELECT MIN(id) AS id FROM bot_events WHERE bot_id = @bot AND detail GLOB @any
+           AND id > COALESCE((SELECT MAX(id) FROM bot_events WHERE bot_id = @bot AND detail = @ok), 0)`
+      ).get({ bot: b.id, any: `${g.prefix}*`, ok: `${g.prefix}OK` }) as { id: number };
+      out.push({ ...base, kind: g.kind, key: `${g.kind}:${b.id}:${first.id}`, code });
+    }
+    // Pausado a propósito (cliente suspendido o dado de baja): no es una falla.
+    if (b.client_status === "suspendido" || b.client_status === "baja") continue;
+    if (b.degraded_since && b.last_seen_at && Date.parse(b.last_seen_at) - Date.parse(b.degraded_since) >= PAUSED_MINUTES * 60_000) {
+      out.push({ ...base, kind: "bot_pausado", key: `bot_pausado:${b.id}:${b.degraded_since}`, code: "" });
+    }
+  }
+  return out;
+}
+
+/** ¿El aviso se cerró porque el bot se recuperó? (y no porque se desconectó del panel o se suspendió al cliente) */
+export function botRecovered(db: DB, botId: number, kind: BotFaultKind | "bot_sin_senal"): boolean {
+  const b = db.prepare("SELECT online_state, degraded_since FROM bots WHERE id = ? AND revoked_at IS NULL").get(botId) as
+    | { online_state: Bot["online_state"]; degraded_since: string | null }
+    | undefined;
+  if (!b) return false;
+  if (kind === "bot_sin_senal") return b.online_state === "en_linea";
+  if (kind === "bot_pausado") return b.degraded_since === null;
+  const prefix = FAULT_GROUPS.find((g) => g.kind === kind)!.prefix;
+  return lastFaultCode(db, botId, prefix) === `${prefix}OK`;
 }
 
 /** Marca sin señal a los bots que no reportan desde hace `minutes`. Devuelve los que cambiaron. */

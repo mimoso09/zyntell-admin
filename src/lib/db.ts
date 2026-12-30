@@ -302,6 +302,8 @@ const MIGRATIONS: string[] = [
     value  TEXT NOT NULL
   );
   `,
+  // 2 — desde cuándo el bot reporta «degradado» (encendido, pero sin atender)
+  `ALTER TABLE bots ADD COLUMN degraded_since TEXT;`,
 ];
 
 export function dataDir(): string {

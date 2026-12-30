@@ -2,8 +2,8 @@
  * alerts.ts — Avisos del panel (y de Telegram).
  *
  * Cada minuto el proceso de tareas llama a syncAlerts(): calcula qué
- * situaciones están vivas (un bot sin señal, un cobro por vencer, un
- * excedente sin cobrar…) y:
+ * situaciones están vivas (un bot sin señal o que no puede contestar, un cobro
+ * por vencer, un excedente sin cobrar…) y:
  *  - abre un aviso por cada situación nueva (clave única: nunca se duplica),
  *  - actualiza el texto de los que siguen abiertos («vencido hace 3 días»),
  *  - cierra solo los que ya no aplican (se pagó, volvió la señal…).
@@ -14,6 +14,7 @@
 
 import type { DB } from "./db";
 import { chargeStatus, listCharges, overageFor, remaining } from "./billing";
+import { botRecovered, openBotFaults, type BotFault, type BotFaultKind } from "./bots";
 import { upcomingRenewals } from "./expenses";
 import { fmtMoney, fmtMoneyShort } from "./money";
 import { dueFollowUps } from "./prospects";
@@ -51,11 +52,15 @@ export interface WantedAlert {
 }
 
 /** Tipos que syncAlerts administra (abre y cierra solo). Los demás los abre/cierra quien los creó. */
-export const MANAGED_KINDS = ["bot_sin_senal", "cobro_por_vencer", "cobro_hoy", "cobro_vencido", "cobro_tolerancia", "uso_80", "uso_100", "excedente", "renovacion", "prospecto"] as const;
+export const MANAGED_KINDS = ["bot_sin_senal", "bot_ia", "bot_envio", "bot_pausado", "cobro_por_vencer", "cobro_hoy", "cobro_vencido", "cobro_tolerancia", "uso_80", "uso_100", "excedente", "renovacion", "prospecto"] as const;
 
 export const KIND_LABEL: Record<string, string> = {
   bot_sin_senal: "Bot sin señal",
   bot_en_linea: "Bot en línea",
+  bot_ia: "Falla de la IA",
+  bot_envio: "Falla de WhatsApp",
+  bot_pausado: "Bot pausado",
+  bot_recuperado: "Falla resuelta",
   cobro_por_vencer: "Cobro por vencer",
   cobro_hoy: "Cobro vence hoy",
   cobro_vencido: "Cobro vencido",
@@ -68,6 +73,39 @@ export const KIND_LABEL: Record<string, string> = {
   respaldo: "Respaldo",
   sistema: "Sistema",
 };
+
+/** Avisos de que algo ya se arregló: van en verde. */
+export const isRecovery = (kind: string): boolean => kind === "bot_en_linea" || kind === "bot_recuperado";
+
+const FAULT_TITLE: Record<BotFaultKind, (client: string) => string> = {
+  bot_ia: (c) => `La IA del bot de ${c} está fallando`,
+  bot_envio: (c) => `WhatsApp no deja enviar al bot de ${c}`,
+  bot_pausado: (c) => `El bot de ${c} está encendido, pero no atiende`,
+};
+const RECOVERED_TITLE: Record<BotFaultKind, (client: string) => string> = {
+  bot_ia: (c) => `La IA del bot de ${c} ya contesta`,
+  bot_envio: (c) => `El bot de ${c} ya puede enviar por WhatsApp`,
+  bot_pausado: (c) => `El bot de ${c} ya está atendiendo`,
+};
+
+/** Qué revisar según el código del bot. Uno que no esté aquí usa el general (IA_FALLA o ENVIO_FALLA). */
+const FAULT_CAUSE: Record<string, string> = {
+  IA_FALLA: "Varias respuestas seguidas salieron con error. Revisa primero el saldo de Anthropic y luego los logs del bot en EasyPanel.",
+  IA_FALLA_SALDO: "Anthropic rechaza las respuestas por falta de saldo o un problema de pago. Recarga en la consola de Anthropic.",
+  IA_FALLA_LLAVE: "Anthropic rechaza la llave del bot. Revisa ANTHROPIC_API_KEY en EasyPanel.",
+  IA_FALLA_LIMITE: "Se llegó al límite de uso o al tope de gasto de Anthropic. Revísalo en su consola.",
+  IA_FALLA_SERVICIO: "Anthropic no responde o está saturado. Suele arreglarse solo; si sigue, revisa su página de estado.",
+  ENVIO_FALLA: "Varios mensajes seguidos no salieron. Revisa la tarjeta, el token y el estado del número en el Administrador de WhatsApp.",
+  ENVIO_FALLA_PAGO: "Meta rechaza los mensajes por un problema de pago. Revisa la tarjeta de la cuenta de WhatsApp.",
+  ENVIO_FALLA_TOKEN: "Meta rechaza el token o sus permisos. Revisa META_WHATSAPP_ACCESS_TOKEN en EasyPanel.",
+  ENVIO_FALLA_NUMERO: "Meta restringió la cuenta o el número. Revisa los avisos en el Administrador de WhatsApp.",
+};
+
+function faultBody(f: BotFault): string {
+  if (f.kind === "bot_pausado") return "Reporta señal, pero está en pausa o sin conexión con WhatsApp. Revisa los logs del bot en EasyPanel.";
+  if (f.kind === "bot_ia") return `${FAULT_CAUSE[f.code] ?? FAULT_CAUSE.IA_FALLA} Los chats que fallaron quedaron en modo Humano, en «Pide asesora».`;
+  return `${FAULT_CAUSE[f.code] ?? FAULT_CAUSE.ENVIO_FALLA} Esos mensajes no le llegaron a la persona.`;
+}
 
 /** Abre el aviso si no existe; si existe y sigue abierto, actualiza su texto. */
 export function raiseAlert(db: DB, w: WantedAlert): void {
@@ -108,6 +146,11 @@ export function collectWanted(db: DB, today: string, s: Settings): WantedAlert[]
       body: `«${b.name}» no reporta desde ${fmtInstant(b.last_seen_at)}. Revisa el servicio en EasyPanel.`,
       href: `/clientes/${b.client_id}?tab=bots`,
     });
+  }
+
+  // Bots con señal que no pueden contestar.
+  for (const f of openBotFaults(db)) {
+    out.push({ key: f.key, kind: f.kind, severity: "urgente", title: FAULT_TITLE[f.kind](f.clientName), body: faultBody(f), href: `/clientes/${f.clientId}?tab=bots` });
   }
 
   // Cobros.
@@ -216,15 +259,26 @@ export function syncAlerts(db: DB, today: string = todayMx()): { opened: number;
       if (keys.has(a.dedupe_key)) continue;
       db.prepare("UPDATE alerts SET resolved_at = ? WHERE id = ?").run(nowIso(), a.id);
       resolved++;
-      if (a.kind === "bot_sin_senal") {
+      if (a.kind === "bot_sin_senal" || a.kind === "bot_ia" || a.kind === "bot_envio" || a.kind === "bot_pausado") {
+        const botId = Number(a.dedupe_key.split(":")[1]);
+        if (!botRecovered(db, botId, a.kind)) continue;
         const mins = Math.max(1, Math.round((nowMs() - Date.parse(a.created_at)) / 60_000));
-        raiseOneShot(db, {
-          key: `bot_en_linea:${a.id}`, kind: "bot_en_linea", severity: "info",
-          title: a.title.replace("Sin señal del bot de", "Volvió la señal del bot de"),
-          body: `Llevaba unos ${mins} min sin señal desde el aviso.`, href: a.href,
-          // Solo avisa por Telegram que volvió si también se avisó que se cayó.
-          notify: !!a.telegram_sent_at,
-        });
+        // Solo avisa por Telegram que volvió si también se avisó que falló.
+        const common = { severity: "info", href: a.href, notify: !!a.telegram_sent_at } as const;
+        if (a.kind === "bot_sin_senal") {
+          raiseOneShot(db, {
+            ...common, key: `bot_en_linea:${a.id}`, kind: "bot_en_linea",
+            title: a.title.replace("Sin señal del bot de", "Volvió la señal del bot de"),
+            body: `Llevaba unos ${mins} min sin señal desde el aviso.`,
+          });
+        } else {
+          const client = db.prepare("SELECT c.name FROM bots b JOIN clients c ON c.id = b.client_id WHERE b.id = ?").get(botId) as { name: string };
+          raiseOneShot(db, {
+            ...common, key: `bot_recuperado:${a.id}`, kind: "bot_recuperado",
+            title: RECOVERED_TITLE[a.kind](client.name),
+            body: `La falla duró unos ${mins < 120 ? `${mins} min` : `${Math.round(mins / 60)} h`} desde el aviso.${a.kind === "bot_ia" ? " Regresa a modo IA los chats que quedaron en Humano." : ""}`,
+          });
+        }
       }
     }
     return { opened, resolved };
@@ -276,7 +330,7 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 const ICON: Record<Severity, string> = { urgente: "🔴", aviso: "🟡", info: "🔵" };
 
 export function telegramText(a: Pick<Alert, "severity" | "title" | "body" | "href" | "kind">, publicUrl: string): string {
-  const icon = a.kind === "bot_en_linea" ? "🟢" : ICON[a.severity];
+  const icon = isRecovery(a.kind) ? "🟢" : ICON[a.severity];
   const lines = [`${icon} <b>${esc(a.title)}</b>`];
   if (a.body) lines.push(esc(a.body));
   if (a.href) lines.push(`<a href="${esc(publicUrl + a.href)}">Abrir en el panel</a>`);
@@ -320,7 +374,8 @@ export async function flushTelegram(db: DB, cfg: TelegramConfig | null, send: Te
   ).all(since) as Alert[];
   let sent = 0;
   for (const a of pending) {
-    if (a.severity !== "urgente" && !daytime) continue;
+    // Si la falla se avisó de madrugada, que ya se arregló también.
+    if (a.severity !== "urgente" && !isRecovery(a.kind) && !daytime) continue;
     const r = await send(cfg, telegramText(a, cfg.publicUrl));
     if (r.ok) {
       db.prepare("UPDATE alerts SET telegram_sent_at = ?, telegram_error = NULL, telegram_tries = telegram_tries + 1 WHERE id = ?").run(nowIso(), a.id);
