@@ -238,6 +238,7 @@ export interface BotFault {
   key: string;
   /** Código que mandó el bot (vacío si está pausado). */
   code: string;
+  botId: number;
   clientId: number;
   clientName: string;
 }
@@ -261,7 +262,7 @@ export function openBotFaults(db: DB): BotFault[] {
   ).all() as { id: number; client_id: number; last_seen_at: string | null; degraded_since: string | null; client_name: string; client_status: string }[];
   const out: BotFault[] = [];
   for (const b of bots) {
-    const base = { clientId: b.client_id, clientName: b.client_name };
+    const base = { botId: b.id, clientId: b.client_id, clientName: b.client_name };
     for (const g of FAULT_GROUPS) {
       const code = lastFaultCode(db, b.id, g.prefix);
       if (!code || code === `${g.prefix}OK`) continue;

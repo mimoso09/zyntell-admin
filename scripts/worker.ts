@@ -6,6 +6,7 @@
  *  - marca sin señal a los bots que dejaron de reportar;
  *  - abre/cierra avisos y manda a Telegram los pendientes;
  *  - limpia sesiones vencidas.
+ * Todo el tiempo: contesta lo que le preguntan al bot de Telegram.
  * Cada noche (3:00 a.m. de México): respaldo de la base a R2.
  *
  * Nunca escribe en el log tokens, llaves ni datos de clientes.
@@ -16,6 +17,8 @@ import { ensureMonthlyCharges } from "../src/lib/billing";
 import { materializeRecurring } from "../src/lib/expenses";
 import { markSilentBots } from "../src/lib/bots";
 import { flushTelegram, raiseAlert, syncAlerts, telegramConfig } from "../src/lib/alerts";
+import { askWith } from "../src/lib/secretary";
+import { telegramApi, TelegramInbox } from "../src/lib/telegram-inbox";
 import { pruneSessions } from "../src/lib/auth";
 import { getSettings } from "../src/lib/settings";
 import { getStorage } from "../src/lib/storage";
@@ -115,11 +118,24 @@ log(`proceso de tareas listo (Telegram ${telegramConfig() ? "configurado" : "sin
 void tick();
 const timer = setInterval(() => void tick(), 60_000);
 
+// ── Preguntas por Telegram ───────────────────────────────────────────────────
+const inboxStop = new AbortController();
+let listening = false;
+const tg = telegramConfig();
+if (tg) {
+  const key = process.env.ANTHROPIC_API_KEY?.trim();
+  log(`secretaria de Telegram lista (${key ? "con IA" : "solo comandos: falta ANTHROPIC_API_KEY"})`);
+  listening = true;
+  void new TelegramInbox({ db, cfg: tg, api: telegramApi(tg.token), ask: key ? askWith(db, key) : null, log, signal: inboxStop.signal })
+    .run().finally(() => { listening = false; });
+}
+
 function stop(signal: string): void {
   log(`deteniendo (${signal})`);
   clearInterval(timer);
+  inboxStop.abort();
   const wait = setInterval(() => {
-    if (running) return;
+    if (running || listening) return;
     clearInterval(wait);
     db.close();
     process.exit(0);
