@@ -48,6 +48,12 @@ export function telegramApi(token: string): TelegramApi {
   };
 }
 
+/**
+ * Le hablan por su nombre: el mensaje EMPIEZA con «Zyntell» (o «oye Zyntell»).
+ * A media frase no cuenta: ahí hablan del negocio, no con el bot.
+ */
+const CALLED = /^\s*(?:(?:oye|hola|hey)[\s,]+)?z[iy]ntell?(?![\p{L}\p{N}.])(?:\s+avisos\b)?[\s,;:.!]*/iu;
+
 const POLL_SECONDS = 50;
 const MAX_AGE_SECONDS = 60 * 60; // si estuvo apagado más de esto, ya no contesta lo viejo
 const MAX_TURNS = 5;
@@ -121,8 +127,8 @@ export class TelegramInbox {
     const command = /^\/(\w+)(?:@(\w+))?\s*/.exec(raw);
     if (command?.[2] && command[2].toLowerCase() !== me.username.toLowerCase()) return; // es para otro bot
     const answersMe = m.reply_to_message?.from?.id === me.id;
-    // En un grupo solo contesta si le hablan a él.
-    if (m.chat.type !== "private" && !command && !answersMe && raw.search(mention) < 0) return;
+    // En un grupo solo contesta si le hablan a él; lo demás se descarta aquí, sin guardarlo.
+    if (m.chat.type !== "private" && !command && !answersMe && !CALLED.test(raw) && raw.search(mention) < 0) return;
     if (!(await this.allowed(m))) {
       log("telegram: mensaje ignorado (no está en el chat de los avisos)");
       return;
@@ -131,7 +137,7 @@ export class TelegramInbox {
     if (!m.text) return this.reply(m, "Por ahora solo leo texto.");
     const name = command?.[1].toLowerCase();
     if (name && name !== "pregunta") return this.reply(m, runCommand(db, name) ?? "No conozco ese comando. Usa /ayuda.");
-    const question = raw.slice(command?.[0].length ?? 0).replace(mention, "").trim();
+    const question = raw.slice(command?.[0].length ?? 0).replace(mention, "").replace(CALLED, "").trim();
     if (!question) return this.reply(m, "¿Qué quieres saber? Contesta a este mensaje.", { reply_markup: { force_reply: true, selective: true } });
     if (!ask) return this.reply(m, "Para preguntas falta poner ANTHROPIC_API_KEY en EasyPanel. Estos sí funcionan: /uso, /cobros, /deben y /bots.");
 

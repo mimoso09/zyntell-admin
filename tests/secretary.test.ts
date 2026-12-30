@@ -162,6 +162,20 @@ test("grupo: contesta a comandos, respuestas y menciones; a lo demás no; otro g
   assert.match(t.sent.at(-1)!.text, /solo leo texto/);
 });
 
+test("grupo sin privacidad: contesta si el mensaje empieza con su nombre, no si solo lo menciona", async () => {
+  const t = telegram();
+  for (const text of ["el panel de Zyntell va bien", "¿ya le pagaron a Zyntell?", "Zyntellito qué onda", "zyntell.com.mx ya cargó", "hola, ¿comemos?", "ponle Zyntell avisos"]) await t.group(text);
+  assert.equal(t.sent.length + t.asked.length + t.logs.length, 0, "ni contesta ni deja rastro");
+  for (const text of ["Zyntell, ¿quién debe?", "zyntell ¿quién debe?", "Oye Zyntel ¿quién debe?", "ZINTELL: ¿quién debe?", "Zyntell Avisos, ¿quién debe?"]) await t.group(text);
+  assert.deepEqual(t.asked.map((a) => a.q), Array(5).fill("¿quién debe?"));
+  await t.group("Hola Zyntell!");
+  assert.match(t.sent.at(-1)!.text, /¿Qué quieres saber\?/);
+  await t.group("Zyntell, ¿quién debe?", { chat: { id: -999, type: "group" } });
+  assert.equal(t.sent.length, 6, "en otro grupo no contesta");
+  await t.dm("Zyntell, ¿quién debe?");
+  assert.equal(t.asked.at(-1)!.q, "¿quién debe?");
+});
+
 test("memoria: recuerda la plática del chat, con tope y 30 minutos", async () => {
   const t = telegram();
   await t.dm("uno");

@@ -90,7 +90,7 @@ const HELP = `Pregúntame del negocio, por ejemplo:
 O usa los comandos, que no gastan IA:
 /uso, /cobros, /deben, /bots
 
-En el grupo, contesta a uno de mis mensajes o usa /pregunta.
+En el grupo, empieza con mi nombre («Zyntell, ¿quién debe?»), contesta a uno de mis mensajes o usa /pregunta.
 Solo consulto: no registro pagos ni cambio nada.`;
 
 /** Respuesta de un comando, o null si no existe. */
