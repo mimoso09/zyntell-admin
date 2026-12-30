@@ -159,6 +159,17 @@ export function ensureMonthlyCharges(db: DB, today: string = todayMx()): number 
   return created;
 }
 
+/** La próxima mensualidad con costo que todavía no se genera (aparecen 10 días antes de vencer). */
+export function nextMonthly(db: DB, c: BillingClient, today: string = todayMx()): { period: string; dueDate: string; amountCents: number } | null {
+  if (c.status !== "activo" || !c.service_start || c.monthly_cents === 0) return null;
+  const start = c.service_start.slice(0, 7);
+  const exists = db.prepare("SELECT 1 FROM charges WHERE client_id = ? AND kind = 'mensualidad' AND period = ?");
+  let p = start > today.slice(0, 7) ? start : today.slice(0, 7);
+  while ((c.free_first_month === 1 && p === start) || exists.get(c.id, p)) p = addMonthsToPeriod(p, 1);
+  if (c.ended_on && p > c.ended_on.slice(0, 7)) return null;
+  return { period: p, dueDate: monthlyDueDate(c, p), amountCents: c.monthly_cents };
+}
+
 // ── Cobros manuales ──────────────────────────────────────────────────────────
 
 export interface NewCharge {

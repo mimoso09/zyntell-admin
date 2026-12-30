@@ -74,7 +74,8 @@ openssl rand -hex 24      # → ADMIN_SETUP_TOKEN
 | `PUBLIC_URL` | `https://admin.zyntell.com.mx` |
 | `APP_ENCRYPTION_KEY` | Cifra los secretos 2FA. Si cambia, todos deben volver a activar su 2FA. |
 | `ADMIN_SETUP_TOKEN` | Solo para crear el primer usuario. Después puedes quitarla. |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Avisos por Telegram. |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Avisos y secretaria por Telegram. |
+| `ANTHROPIC_API_KEY` | Opcional. Para hacerle preguntas libres a la secretaria de Telegram. |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | Documentos y respaldos. |
 
 Después, **Deploy**.
@@ -97,11 +98,11 @@ Para invitar a Cristo:
 
 1. En Telegram, habla con **@BotFather**, manda `/newbot` y ponle un nombre, por ejemplo «Zyntell Avisos». BotFather te da el **token**; pégalo en `TELEGRAM_BOT_TOKEN`.
 2. Para recibir los avisos entre los dos, crea un grupo con Cristo y agrega al bot.
-3. En el grupo, manda `/start@nombre_de_tu_bot`. Los bots no ven los mensajes comunes de un grupo, solo los comandos. El bot no contesta: nada más manda avisos.
+3. En el grupo, manda `/start@nombre_de_tu_bot`. Los bots no ven los mensajes comunes de un grupo, solo los comandos. Todavía no contesta.
 4. En tu navegador, abre `https://api.telegram.org/bot<TOKEN>/getUpdates` y copia el `chat.id`. En grupos es un número negativo. Telegram solo guarda los mensajes 24 horas; si no sale el grupo, repite el paso 3. Pégalo en `TELEGRAM_CHAT_ID`.
 5. Redespliega. Luego, en **Avisos → Probar Telegram**, verifica que llegue el mensaje.
 
-Si los avisos dejan de llegar después de cambiar los permisos del grupo, Telegram pudo cambiarle el número: repite los pasos 3 a 5.
+Si los avisos dejan de llegar después de cambiar los permisos del grupo, Telegram pudo cambiarle el número. Borra `TELEGRAM_CHAT_ID`, redespliega y repite los pasos 3 a 5: mientras la variable está puesta, el panel recibe los mensajes y `getUpdates` no te los muestra.
 
 Cuándo se mandan los avisos:
 
@@ -111,6 +112,17 @@ Cuándo se mandan los avisos:
   - un cobro que pasó la tolerancia.
 - El aviso verde de que un bot ya se recuperó también sale a cualquier hora.
 - Los demás salen de 8:00 a. m. a 9:00 p. m.
+
+#### Secretaria
+
+El mismo bot contesta preguntas con los datos del panel: uso, cobros, pagos, gastos, bots y prospectos. Solo consulta; no registra ni cambia nada.
+
+- **Comandos**, sin costo: `/uso`, `/cobros`, `/deben`, `/bots` y `/ayuda`.
+- **Preguntas libres**, con Claude Haiku 5.5. Necesitan `ANTHROPIC_API_KEY`. Crea en la consola de Anthropic una llave solo para el panel; así ves su gasto aparte del de los bots.
+- **En el grupo**, contesta a un mensaje del bot o usa `/pregunta ¿cuánto lleva Pro Pigment?`. Los bots no ven los mensajes comunes.
+- **En privado**, escribe normal. Solo le contesta a quien está en el grupo de los avisos; al sacarlo del grupo pierde el acceso. Si no te contesta en privado, el registro del servicio dice por qué.
+
+Con cada pregunta, a Anthropic se le manda la pregunta, lo último de la plática y un resumen del panel: nombres de clientes y prospectos, planes, cobros, pagos, gastos, uso y avisos. No se mandan teléfonos, correos, contactos ni notas. El siguiente paso de cada prospecto sí va, tal como lo escribiste.
 
 ### 6. Cloudflare R2
 

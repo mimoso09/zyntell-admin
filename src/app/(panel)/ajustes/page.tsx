@@ -202,6 +202,7 @@ function SystemStatus() {
   const rows: { k: string; v: React.ReactNode }[] = [
     { k: "Proceso de tareas", v: workerOk ? <Badge tone="ok" dot>Funcionando · {fmtAgo(beat)}</Badge> : <Badge tone="danger" dot>{beat ? `Sin latido desde ${fmtInstant(beat)}` : "No ha arrancado"}</Badge> },
     { k: "Telegram", v: tg ? <Badge tone="ok">Configurado</Badge> : <Badge tone="warn">Falta TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID</Badge> },
+    { k: "Secretaria de Telegram", v: !tg ? "Necesita Telegram" : process.env.ANTHROPIC_API_KEY?.trim() ? <Badge tone="ok">Con IA</Badge> : <Badge tone="warn">Solo comandos: falta ANTHROPIC_API_KEY</Badge> },
     { k: "Documentos y respaldos", v: r2 ? <Badge tone="ok">Cloudflare R2</Badge> : <Badge tone="warn">Disco local (configura R2)</Badge> },
     { k: "Último respaldo", v: backupError ? <span className="text-danger-ink">{backupError}</span> : backup ? fmtInstant(backup) : "Aún no (se hace a las 3:00 a.m.)" },
     { k: "Base de datos", v: `${(dbSize / 1024 / 1024).toFixed(2)} MB` },
