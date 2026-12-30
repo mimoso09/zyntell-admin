@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CircleAlert, CircleCheck, Info, TriangleAlert, Send } from "lucide-react";
 import { getDb } from "@/lib/db";
-import { KIND_LABEL, listOpenAlerts, listRecentAlerts, telegramConfig, type Alert } from "@/lib/alerts";
+import { isRecovery, KIND_LABEL, listOpenAlerts, listRecentAlerts, telegramConfig, type Alert } from "@/lib/alerts";
 import { fmtInstant } from "@/lib/time";
 import { requireUser } from "@/lib/server/session";
 import { ActionForm, SubmitButton } from "@/components/forms";
@@ -15,10 +15,10 @@ const ICON = { urgente: CircleAlert, aviso: TriangleAlert, info: Info } as const
 const TONE = { urgente: "text-danger-ink", aviso: "text-warn-ink", info: "text-brand-ink" } as const;
 
 function Row({ a, resolved }: { a: Alert; resolved?: boolean }) {
-  const Icon = a.kind === "bot_en_linea" ? CircleCheck : ICON[a.severity];
+  const Icon = isRecovery(a.kind) ? CircleCheck : ICON[a.severity];
   const body = (
     <div className="flex items-start gap-3 px-5 py-3.5">
-      <Icon className={`mt-0.5 size-5 shrink-0 ${a.kind === "bot_en_linea" ? "text-ok-ink" : resolved ? "text-ink-faint" : TONE[a.severity]}`} aria-hidden />
+      <Icon className={`mt-0.5 size-5 shrink-0 ${isRecovery(a.kind) ? "text-ok-ink" : resolved ? "text-ink-faint" : TONE[a.severity]}`} aria-hidden />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className={`font-semibold ${resolved ? "text-ink-soft" : ""}`}>{a.title}</span>
