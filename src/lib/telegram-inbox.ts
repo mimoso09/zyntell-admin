@@ -159,11 +159,11 @@ export class TelegramInbox {
       return;
     }
 
-    if (!m.text) return this.reply(m, "Por ahora solo leo texto.");
+    if (!m.text) return this.reply(m, "Patrón, por ahora solo leo texto.");
     const name = command?.[1].toLowerCase();
     if (name && name !== "pregunta") return this.reply(m, runCommand(db, name, me.first_name) ?? "No conozco ese comando. Usa /ayuda.");
     const question = raw.slice(command?.[0].length ?? 0).replace(mention, "").replace(this.called.start, "").trim();
-    if (!question) return this.reply(m, "¿Qué quieres saber? Contesta a este mensaje.", { reply_markup: { force_reply: true, selective: true } });
+    if (!question) return this.reply(m, "¡Qué rollo, patrón! ¿Qué quieres saber? Contéstame a este mensaje.", { reply_markup: { force_reply: true, selective: true } });
     if (!ask) return this.reply(m, "Para preguntas falta poner ANTHROPIC_API_KEY en EasyPanel. Estos sí funcionan: /uso, /cobros, /deben y /bots.");
 
     await api("sendChatAction", { chat_id: m.chat.id, action: "typing" }, { signal }).catch(() => undefined);
