@@ -119,7 +119,8 @@ El mismo bot contesta preguntas con los datos del panel: uso, cobros, pagos, gas
 
 - **Comandos**, sin costo: `/uso`, `/cobros`, `/deben`, `/bots` y `/ayuda`.
 - **Preguntas libres**, con Claude Haiku 5.5. Necesitan `ANTHROPIC_API_KEY`. Crea en la consola de Anthropic una llave solo para el panel; así ves su gasto aparte del de los bots.
-- **En el grupo**, contesta a un mensaje del bot o usa `/pregunta ¿cuánto lleva Pro Pigment?`. Los bots no ven los mensajes comunes.
+- **En el grupo**, contesta a un mensaje del bot o usa `/pregunta ¿cuánto lleva Pro Pigment?`. De fábrica, los bots no ven los mensajes comunes de un grupo.
+- **En el grupo, por su nombre** (`Zyntell, ¿quién debe?`): en **@BotFather** manda `/setprivacy`, elige el bot y pícale a **Disable**; luego saca al bot del grupo y vuélvelo a meter. Desde ahí Telegram le entrega todos los mensajes del grupo. El panel solo atiende los que empiezan con su nombre, le contestan a él o traen un comando; los demás los descarta sin guardarlos ni mandarlos a la IA.
 - **En privado**, escribe normal. Solo le contesta a quien está en el grupo de los avisos; al sacarlo del grupo pierde el acceso. Si no te contesta en privado, el registro del servicio dice por qué.
 
 Con cada pregunta, a Anthropic se le manda la pregunta, lo último de la plática y un resumen del panel: nombres de clientes y prospectos, planes, cobros, pagos, gastos, uso y avisos. No se mandan teléfonos, correos, contactos ni notas. El siguiente paso de cada prospecto sí va, tal como lo escribiste.
