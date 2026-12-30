@@ -82,7 +82,7 @@ export const COMMANDS = [
   { command: "ayuda", description: "Qué puedo contestar" },
 ] as const;
 
-const HELP = `Pregúntame del negocio, por ejemplo:
+const help = (botName: string) => `Pregúntame del negocio, por ejemplo:
 • ¿Cuánto lleva de uso Pro Pigment?
 • ¿Cuándo le toca pagar y cuánto?
 • ¿Cuánto entró y cuánto gasté este mes?
@@ -90,17 +90,17 @@ const HELP = `Pregúntame del negocio, por ejemplo:
 O usa los comandos, que no gastan IA:
 /uso, /cobros, /deben, /bots
 
-En el grupo, empieza con mi nombre («Zyntell, ¿quién debe?»), contesta a uno de mis mensajes o usa /pregunta.
+En el grupo, empieza con mi nombre («${botName}, ¿quién debe?»), contesta a uno de mis mensajes o usa /pregunta.
 Solo consulto: no registro pagos ni cambio nada.`;
 
 /** Respuesta de un comando, o null si no existe. */
-export function runCommand(db: DB, name: string): string | null {
+export function runCommand(db: DB, name: string, botName = "Zyntell"): string | null {
   const today = todayMx();
   const active = () => listClients(db);
   switch (name) {
     case "start":
     case "ayuda":
-      return HELP;
+      return help(botName);
     case "uso": {
       const lines = active().map((c) => `• ${c.name}: ${usageLine(db, c, currentPeriod()) ?? "sin datos este mes"}`);
       return [`Uso de ${fmtPeriod(currentPeriod())}`, ...(lines.length ? lines : ["No hay clientes."])].join("\n");
@@ -209,7 +209,7 @@ export function businessSummary(db: DB): string {
 
 const MODEL = "claude-haiku-5-5";
 
-const INSTRUCTIONS = `Eres la secretaria de Zyntell, un negocio mexicano que vende bots de WhatsApp. Contestas por Telegram a los dueños.
+const instructions = (botName: string) => `Te llamas ${botName} y llevas la secretaría de Zyntell, un negocio mexicano que vende bots de WhatsApp. Contestas por Telegram a los dueños.
 
 Cómo contestas:
 - Primero el dato que piden y después, solo si ayuda, una o dos líneas más. Español de México, de tú, sin saludos ni relleno.
@@ -226,17 +226,17 @@ Datos del panel en este momento:
 `;
 
 export type Turn = { role: "user" | "assistant"; content: string };
-export type Ask = (question: string, history: Turn[], signal?: AbortSignal) => Promise<string>;
+export type Ask = (question: string, history: Turn[], opts?: { signal?: AbortSignal; botName?: string }) => Promise<string>;
 
 /** Pregunta a Claude. Lanza si no hay una respuesta que se pueda mandar. */
 export function askWith(db: DB, apiKey: string): Ask {
   const client = new Anthropic({ apiKey, timeout: 60_000, maxRetries: 2 });
-  return async (question, history, signal) => {
+  return async (question, history, { signal, botName = "Zyntell" } = {}) => {
     const res = await client.messages.create({
       model: MODEL,
       max_tokens: 8000, // incluye lo que piensa antes de contestar
       output_config: { effort: "medium" },
-      system: INSTRUCTIONS + businessSummary(db),
+      system: instructions(botName) + businessSummary(db),
       messages: [...history, { role: "user", content: question }],
     }, { signal });
     const text = res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("").replace(/\*\*/g, "").trim();

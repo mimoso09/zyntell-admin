@@ -93,17 +93,17 @@ test("excedente: dice por cuánto se pasó y cuánto cuesta", () => {
 // ── Telegram ─────────────────────────────────────────────────────────────────
 
 const GROUP = -100;
-const ME = { id: 900, username: "Zyntell_avisos_bot" };
+const ME = { id: 900, username: "Zyntell_avisos_bot", first_name: "DON CLAUDIO 🗽" };
 const MEMBER = 11, STRANGER = 66;
 
-function telegram(over: { ask?: Ask | null; members?: Record<number, string> } = {}) {
+function telegram(over: { ask?: Ask | null; members?: Record<number, string>; me?: typeof ME } = {}) {
   const { db } = business();
   const sent: { chat_id: number; text: string; reply_parameters?: object; reply_markup?: object }[] = [];
   const asked: { q: string; history: Turn[] }[] = [];
   const logs: string[] = [];
   const members = over.members ?? { [MEMBER]: "member" };
   const api: TelegramApi = async (method, body) => {
-    if (method === "getMe") return ME;
+    if (method === "getMe") return over.me ?? ME;
     if (method === "sendMessage") { sent.push(body as never); return {}; }
     if (method === "getChatMember") {
       const b = body as { chat_id: string; user_id: number };
@@ -162,18 +162,48 @@ test("grupo: contesta a comandos, respuestas y menciones; a lo demás no; otro g
   assert.match(t.sent.at(-1)!.text, /solo leo texto/);
 });
 
-test("grupo sin privacidad: contesta si el mensaje empieza con su nombre, no si solo lo menciona", async () => {
+test("grupo sin privacidad: contesta cuando le hablan por su nombre, no cuando hablan de él", async () => {
   const t = telegram();
-  for (const text of ["el panel de Zyntell va bien", "¿ya le pagaron a Zyntell?", "Zyntellito qué onda", "zyntell.com.mx ya cargó", "hola, ¿comemos?", "ponle Zyntell avisos"]) await t.group(text);
+  for (const text of [
+    "porque sacas al pobre claudio we", "ya probaste a don claudio?", "le voy a decir a Claudio, espérame", "Claudios hay muchos", "don Pepe, ¿vienes?",
+    "el panel de Zyntell va bien", "¿ya le pagaron a Zyntell?", "Zyntellito qué onda", "zyntell.com.mx ya cargó", "hola, ¿comemos?", "buenos días",
+  ]) await t.group(text);
   assert.equal(t.sent.length + t.asked.length + t.logs.length, 0, "ni contesta ni deja rastro");
-  for (const text of ["Zyntell, ¿quién debe?", "zyntell ¿quién debe?", "Oye Zyntel ¿quién debe?", "ZINTELL: ¿quién debe?", "Zyntell Avisos, ¿quién debe?"]) await t.group(text);
-  assert.deepEqual(t.asked.map((a) => a.q), Array(5).fill("¿quién debe?"));
-  await t.group("Hola Zyntell!");
+
+  const calls = [
+    "Don Claudio, ¿quién debe?", "don claudio ¿quién debe?", "Claudio: ¿quién debe?", "CLÁUDIO ¿quién debe?", "Hola don Claudio 🗽 ¿quién debe?",
+    "Buenos días, don Claudio, ¿quién debe?", "oye claudio... ¿quién debe?", "Zyntell, ¿quién debe?", "Oye Zyntel ¿quién debe?",
+  ];
+  for (const text of calls) await t.group(text);
+  assert.deepEqual(t.asked.map((a) => a.q), Array(calls.length).fill("¿quién debe?"));
+  await t.group("¿Quién debe, don Claudio?");
+  assert.equal(t.asked.at(-1)!.q, "¿Quién debe, don Claudio?");
+
+  await t.group("Hola don claudio");
   assert.match(t.sent.at(-1)!.text, /¿Qué quieres saber\?/);
-  await t.group("Zyntell, ¿quién debe?", { chat: { id: -999, type: "group" } });
-  assert.equal(t.sent.length, 6, "en otro grupo no contesta");
-  await t.dm("Zyntell, ¿quién debe?");
+  await t.group("/ayuda");
+  assert.match(t.sent.at(-1)!.text, /empieza con mi nombre \(«DON CLAUDIO 🗽, ¿quién debe\?»\)/);
+  const n = t.sent.length;
+  await t.group("Don Claudio, ¿quién debe?", { chat: { id: -999, type: "group" } });
+  assert.equal(t.sent.length, n, "en otro grupo no contesta");
+  await t.dm("Don Claudio, ¿quién debe?");
   assert.equal(t.asked.at(-1)!.q, "¿quién debe?");
+});
+
+test("si le cambian el nombre en Telegram, en 10 minutos responde al nuevo", async () => {
+  const me = { ...ME };
+  const t = telegram({ me });
+  await t.group("Claudio, ¿quién debe?");
+  me.first_name = "🤖"; // sin letras: queda «Zyntell»
+  setMxNow("2026-12-30 10:11");
+  await t.group("Claudio, ¿quién debe?");
+  assert.equal(t.asked.length, 1);
+  await t.group("Zyntell, ¿quién debe?");
+  assert.equal(t.asked.length, 2);
+  me.first_name = "Lupita";
+  setMxNow("2026-12-30 10:22");
+  await t.group("Lupita, ¿quién debe?");
+  assert.equal(t.asked.length, 3);
 });
 
 test("memoria: recuerda la plática del chat, con tope y 30 minutos", async () => {
@@ -269,10 +299,10 @@ test("pregunta a Claude: manda el resumen y la plática; no acepta respuestas a 
     const ask = askWith(db, "llave-falsa");
     reply = { content: [{ type: "thinking", thinking: "", signature: "s" }, { type: "text", text: "Debe **$1,699.00**.\n" }] };
     const history: Turn[] = [{ role: "user", content: "hola" }, { role: "assistant", content: "¿Qué necesitas?" }];
-    assert.equal(await ask("¿Cuánto debe Dental Sur?", history), "Debe $1,699.00.");
+    assert.equal(await ask("¿Cuánto debe Dental Sur?", history, { botName: "Don Claudio" }), "Debe $1,699.00.");
     assert.equal(bodies[0].model, "claude-haiku-5-5");
     assert.deepEqual(bodies[0].messages, [...history, { role: "user", content: "¿Cuánto debe Dental Sur?" }]);
-    assert.ok(bodies[0].system.startsWith("Eres la secretaria") && bodies[0].system.includes("## Dental Sur"));
+    assert.ok(bodies[0].system.startsWith("Te llamas Don Claudio y llevas la secretaría") && bodies[0].system.includes("## Dental Sur"));
     for (const bad of [{ stop_reason: "max_tokens", content: [{ type: "text", text: "Debe $1," }] }, { stop_reason: "refusal", content: [] }, { content: [{ type: "text", text: " " }] }]) {
       reply = bad;
       await assert.rejects(ask("x", []), /respuesta incompleta/);
