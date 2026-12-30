@@ -48,12 +48,26 @@ export function telegramApi(token: string): TelegramApi {
   };
 }
 
-/**
- * Le hablan por su nombre: el mensaje EMPIEZA con «Zyntell» (o «oye Zyntell»).
- * A media frase no cuenta: ahí hablan del negocio, no con el bot.
- */
-const CALLED = /^\s*(?:(?:oye|hola|hey)[\s,]+)?z[iy]ntell?(?![\p{L}\p{N}.])(?:\s+avisos\b)?[\s,;:.!]*/iu;
+const ACCENTS: Record<string, string> = { a: "á", e: "é", i: "í", o: "ó", u: "úü", n: "ñ" };
 
+/**
+ * Cómo le hablan por su nombre: el que tiene en Telegram («DON CLAUDIO 🗽» →
+ * «don Claudio» o «Claudio») y siempre «Zyntell». Cuenta si el mensaje EMPIEZA
+ * con el nombre, con o sin saludo, o si TERMINA con «, nombre». A media frase
+ * no: ahí hablan de él, no con él.
+ */
+function callPatterns(telegramName: string): { start: RegExp; end: RegExp } {
+  const words = (telegramName.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+    .map((w) => ({ long: w.length >= 4, re: w.replace(/[aeioun]/g, (l) => `[${l}${ACCENTS[l]}]`) }));
+  const names = [words.map((w) => w.re).join("\\s+"), ...words.filter((w) => w.long).map((w) => w.re), "z[iy]ntell?"].filter(Boolean).join("|");
+  const hello = "(?:(?:oye|hola|hey|buen(?:os|as)?(?:\\s+(?:d[ií]as?|tardes|noches))?)[\\s,]+)*";
+  return {
+    start: new RegExp(`^\\s*[¡¿]?${hello}(?:${names})(?![\\p{L}\\p{N}]|\\.\\p{L})[^\\p{L}\\p{N}¿$]*`, "iu"),
+    end: new RegExp(`,\\s*(?:${names})[^\\p{L}\\p{N}]*$`, "iu"),
+  };
+}
+
+const NAME_MS = 10 * 60_000; // cada cuánto revisa si le cambiaron el nombre
 const POLL_SECONDS = 50;
 const MAX_AGE_SECONDS = 60 * 60; // si estuvo apagado más de esto, ya no contesta lo viejo
 const MAX_TURNS = 5;
@@ -84,7 +98,9 @@ export interface InboxDeps {
 }
 
 export class TelegramInbox {
-  private me: { id: number; username: string } | null = null;
+  private me: { id: number; username: string; first_name: string } | null = null;
+  private called = callPatterns("");
+  private meAt = 0;
   private memory = new Map<number, { at: number; turns: Turn[] }>();
 
   constructor(private deps: InboxDeps) {}
@@ -117,9 +133,18 @@ export class TelegramInbox {
     }
   }
 
+  private async whoAmI(): Promise<{ id: number; username: string; first_name: string }> {
+    if (!this.me || nowMs() - this.meAt > NAME_MS) {
+      this.me = (await this.deps.api("getMe", {}, { signal: this.deps.signal })) as { id: number; username: string; first_name: string };
+      this.called = callPatterns(this.me.first_name);
+      this.meAt = nowMs();
+    }
+    return this.me;
+  }
+
   async handle(m: TgMessage): Promise<void> {
     const { db, ask, api, log, signal } = this.deps;
-    const me = this.me ??= (await api("getMe", {}, { signal })) as { id: number; username: string };
+    const me = await this.whoAmI();
     if (!m.from || m.from.is_bot || nowMs() / 1000 - m.date > MAX_AGE_SECONDS) return;
 
     const mention = new RegExp(`@${me.username}\\b`, "gi");
@@ -128,7 +153,7 @@ export class TelegramInbox {
     if (command?.[2] && command[2].toLowerCase() !== me.username.toLowerCase()) return; // es para otro bot
     const answersMe = m.reply_to_message?.from?.id === me.id;
     // En un grupo solo contesta si le hablan a él; lo demás se descarta aquí, sin guardarlo.
-    if (m.chat.type !== "private" && !command && !answersMe && !CALLED.test(raw) && raw.search(mention) < 0) return;
+    if (m.chat.type !== "private" && !command && !answersMe && !this.called.start.test(raw) && !this.called.end.test(raw) && raw.search(mention) < 0) return;
     if (!(await this.allowed(m))) {
       log("telegram: mensaje ignorado (no está en el chat de los avisos)");
       return;
@@ -136,8 +161,8 @@ export class TelegramInbox {
 
     if (!m.text) return this.reply(m, "Por ahora solo leo texto.");
     const name = command?.[1].toLowerCase();
-    if (name && name !== "pregunta") return this.reply(m, runCommand(db, name) ?? "No conozco ese comando. Usa /ayuda.");
-    const question = raw.slice(command?.[0].length ?? 0).replace(mention, "").replace(CALLED, "").trim();
+    if (name && name !== "pregunta") return this.reply(m, runCommand(db, name, me.first_name) ?? "No conozco ese comando. Usa /ayuda.");
+    const question = raw.slice(command?.[0].length ?? 0).replace(mention, "").replace(this.called.start, "").trim();
     if (!question) return this.reply(m, "¿Qué quieres saber? Contesta a este mensaje.", { reply_markup: { force_reply: true, selective: true } });
     if (!ask) return this.reply(m, "Para preguntas falta poner ANTHROPIC_API_KEY en EasyPanel. Estos sí funcionan: /uso, /cobros, /deben y /bots.");
 
@@ -149,7 +174,7 @@ export class TelegramInbox {
     const content = quoted ? `Sobre este mensaje tuyo:\n«${quoted}»\n\n${question}` : question;
     let answer: string;
     try {
-      answer = await ask(content, turns, signal);
+      answer = await ask(content, turns, { signal, botName: me.first_name });
     } catch (e) {
       if (signal?.aborted) throw e;
       log(`secretaria: la IA no contestó (${e instanceof Error ? e.constructor.name : "error"}${(e as { status?: number })?.status ? ` ${(e as { status: number }).status}` : ""})`);
