@@ -8,7 +8,7 @@ import { getClient } from "../src/lib/clients";
 import { addExpense } from "../src/lib/expenses";
 import { createProspect } from "../src/lib/prospects";
 import { askProblem, askWith, businessSummary, runCommand, type Ask, type Turn } from "../src/lib/secretary";
-import { splitText, TelegramError, TelegramInbox, type TelegramApi, type TgMessage } from "../src/lib/telegram-inbox";
+import { calledByName, splitText, TelegramError, TelegramInbox, type TelegramApi, type TgMessage } from "../src/lib/telegram-inbox";
 import { nowMs, todayMx } from "../src/lib/time";
 import { ACTOR, freshDb, makeClient, setMxNow } from "./helpers";
 
@@ -162,32 +162,34 @@ test("grupo: contesta a comandos, respuestas y menciones; a lo demás no; otro g
   assert.match(t.sent.at(-1)!.text, /solo leo texto/);
 });
 
-test("grupo sin privacidad: contesta cuando le hablan por su nombre, no cuando hablan de él", async () => {
-  const t = telegram();
-  for (const text of [
-    "porque sacas al pobre claudio we", "ya probaste a don claudio?", "le voy a decir a Claudio, espérame", "Claudios hay muchos", "don Pepe, ¿vienes?",
-    "el panel de Zyntell va bien", "¿ya le pagaron a Zyntell?", "Zyntellito qué onda", "zyntell.com.mx ya cargó", "hola, ¿comemos?", "buenos días",
-  ]) await t.group(text);
-  assert.equal(t.sent.length + t.asked.length + t.logs.length, 0, "ni contesta ni deja rastro");
-
-  const calls = [
-    "Don Claudio, ¿quién debe?", "don claudio ¿quién debe?", "Claudio: ¿quién debe?", "CLÁUDIO ¿quién debe?", "Hola don Claudio 🗽 ¿quién debe?",
-    "Buenos días, don Claudio, ¿quién debe?", "oye claudio... ¿quién debe?", "Zyntell, ¿quién debe?", "Oye Zyntel ¿quién debe?",
+test("por su nombre: distingue cuando le hablan a él de cuando hablan de él", () => {
+  const to = [
+    "ey claudio, tenemos deberes o cosas por hacer?", "Hola don claudio", "Don Claudio, ¿quién debe?", "claudio", "Claudio cuanto llevamos", "CLÁUDIO ¿quién debe?",
+    "eyyy claudio cuanto nos deben", "holaaa don Claudio 🗽 ¿quién debe?", "Buenos días, don Claudio, ¿quién debe?", "que onda claudio como vamos", "qué rollo mi claudio",
+    "a ver claudio dame el uso", "oye claudio... ¿quién debe?", "ándale pues claudio, dinos", "gracias don claudio", "mi buen claudio, ¿cómo vamos?",
+    "¿Quién debe, don Claudio?", "cuanto nos deben claudio?", "hoy viene la clínica por su reporte, claudio 🙏", "Zyntell, ¿quién debe?", "Oye Zyntel quién debe",
   ];
-  for (const text of calls) await t.group(text);
-  assert.deepEqual(t.asked.map((a) => a.q), Array(calls.length).fill("¿quién debe?"));
-  await t.group("¿Quién debe, don Claudio?");
-  assert.equal(t.asked.at(-1)!.q, "¿Quién debe, don Claudio?");
+  const about = [
+    "el buen don claudio haciendo su chamba", "porque sacas al pobre claudio we", "ya probaste a don claudio?", "le voy a decir a Claudio, espérame", "no contesta claudio we",
+    "que claudio te diga", "pregúntale algo we", "no contesta we", "Claudios hay muchos", "don Pepe, ¿vienes?", "el panel de Zyntell va bien", "¿ya le pagaron a Zyntell?",
+    "Zyntellito qué onda", "zyntell.com.mx ya cargó", "hola, ¿comemos?", "buenos días", "ando haciendo algo, ahorita lo prueba", "",
+  ];
+  assert.deepEqual(to.filter((m) => !calledByName(m, "DON CLAUDIO 🗽")), []);
+  assert.deepEqual(about.filter((m) => calledByName(m, "DON CLAUDIO 🗽")), []);
+  assert.ok(calledByName("Leo, ¿quién debe?", "Don Leo") && !calledByName("don Pepe, ¿vienes?", "Don Leo"));
+});
 
-  await t.group("Hola don claudio");
-  assert.match(t.sent.at(-1)!.text, /¿Qué quieres saber\?/);
+test("grupo sin privacidad: pasa el mensaje completo a la IA y lo demás no deja rastro", async () => {
+  const t = telegram();
+  for (const text of ["el buen don claudio haciendo su chamba", "pregúntale algo we", "no contesta we"]) await t.group(text);
+  assert.equal(t.sent.length + t.asked.length + t.logs.length, 0);
+  for (const text of ["ey claudio, tenemos deberes o cosas por hacer?", "Hola don claudio"]) await t.group(text);
+  assert.deepEqual(t.asked.map((a) => a.q), ["ey claudio, tenemos deberes o cosas por hacer?", "Hola don claudio"]);
   await t.group("/ayuda");
   assert.match(t.sent.at(-1)!.text, /empieza con mi nombre \(«DON CLAUDIO 🗽, ¿quién debe\?»\)/);
   const n = t.sent.length;
   await t.group("Don Claudio, ¿quién debe?", { chat: { id: -999, type: "group" } });
   assert.equal(t.sent.length, n, "en otro grupo no contesta");
-  await t.dm("Don Claudio, ¿quién debe?");
-  assert.equal(t.asked.at(-1)!.q, "¿quién debe?");
 });
 
 test("si le cambian el nombre en Telegram, en 10 minutos responde al nuevo", async () => {
